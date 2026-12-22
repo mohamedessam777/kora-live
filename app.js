@@ -622,7 +622,7 @@
   function playerToken(p, color) {
     var a = p.athlete || {};
     return '<div class="pl"><span class="dot" style="background:' + color + '">' + esc(p.jersey || '') + '</span>' +
-      '<span class="pn">' + esc(surname(a.displayName || a.shortName || '')) + '</span></div>';
+      '<span class="pn" style="direction:ltr;unicode-bidi:isolate">' + esc(surname(a.displayName || a.shortName || '')) + '</span></div>';
   }
   function rowHTML(row, color) {
     return '<div class="prow">' + row.map(function (p) { return playerToken(p, color); }).join('') + '</div>';
@@ -656,9 +656,9 @@
     var bottom = linesOf(home.roster || [], home.formation).slice().reverse().map(function (r) { return rowHTML(r, HC); }).join('');
     return '<div class="card"><h3>التشكيل على الملعب</h3>' +
       '<div class="legend2"><span><i class="dot" style="background:' + HC + '"></i>' + esc(m.home.name) +
-      (home.formation ? ' · ' + esc(home.formation) : '') + '</span>' +
+      (home.formation ? ' · <span dir="ltr">' + esc(home.formation) + '</span>' : '') + '</span>' +
       '<span><i class="dot" style="background:' + AC + '"></i>' + esc(m.away.name) +
-      (away.formation ? ' · ' + esc(away.formation) : '') + '</span></div>' +
+      (away.formation ? ' · <span dir="ltr">' + esc(away.formation) + '</span>' : '') + '</span></div>' +
       '<div class="pitch">' +
       '<div class="pline"></div><div class="pbox pbox-top"></div><div class="pbox pbox-bottom"></div><div class="pcircle"></div>' +
       '<div class="phalf away">' + top + '</div>' +
