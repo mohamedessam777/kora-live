@@ -92,6 +92,8 @@
     scorersLeague: S.get('scorersLeague', 'eng.1'),
     day: null,
     detail: null,
+    detailAt: 0,
+    stale: false,
     error: null
   };
 
@@ -105,13 +107,17 @@
   }
   function pad(n) { return String(n).padStart(2, '0'); }
   function ymd(d) { return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()); }
-  function todayYmd() { return ymd(new Date()); }
+  var cairoDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  function todayYmd() { try { return cairoDayFmt.format(new Date()).replace(/-/g, ''); } catch (e) { return ymd(new Date()); } }
   function ymdDate(s) { return new Date(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), 12); }
   function shiftYmd(s, n) { var d = ymdDate(s); d.setDate(d.getDate() + n); return ymd(d); }
   function teamName(id, fallback) { return TEAM_AR[String(id)] || fallback || 'فريق'; }
-  function logoUrl(id) { return LOGO + id + '.png'; }
+  function safeSlug(v) { return /^[a-z0-9._-]{1,40}$/.test(String(v || '')) ? String(v) : ''; }
+  function safeId(v) { return /^[0-9]{1,12}$/.test(String(v || '')) ? String(v) : ''; }
+  function logoUrl(id) { return LOGO + safeId(id) + '.png'; }
   function imgTag(id, cls) {
-    return '<img class="' + (cls || '') + '" src="' + logoUrl(id) + '" alt="" loading="lazy" ' +
+    if (!safeId(id)) return '';
+    return '<img class="' + esc(cls || '') + '" src="' + logoUrl(id) + '" alt="" loading="lazy" ' +
       'onerror="this.style.visibility=\'hidden\'">';
   }
   var timeFmt = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit', timeZone: TZ });
@@ -141,7 +147,7 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.json();
     }).then(function (d) { mem.set(url, { t: Date.now(), d: d }); return d; })
-      .catch(function (e) { if (c) return c.d; throw e; });
+      .catch(function (e) { if (c) { c.stale = true; state.stale = true; return c.d; } throw e; });
   }
 
   function normEvent(ev, slug) {
@@ -167,13 +173,32 @@
     };
   }
 
+  function mapLimit(items, limit, fn) {
+    var out = new Array(items.length), i = 0, running = 0, done = 0;
+    return new Promise(function (resolve) {
+      if (!items.length) return resolve(out);
+      function next() {
+        while (running < limit && i < items.length) {
+          (function (idx) {
+            running++;
+            Promise.resolve().then(function () { return fn(items[idx], idx); })
+              .then(function (v) { out[idx] = v; }, function () { out[idx] = null; })
+              .then(function () { running--; done++; if (done === items.length) resolve(out); else next(); });
+          })(i);
+          i++;
+        }
+      }
+      next();
+    });
+  }
+
   function loadDay(date, slugs) {
     var list = (slugs && slugs.length) ? slugs.slice() : state.leagues.slice();
-    return Promise.all(list.map(function (slug) {
+    return mapLimit(list, 5, function (slug) {
       return jget(API + '/' + slug + '/scoreboard?dates=' + date, 15000)
-        .then(function (d) { return (d.events || []).map(function (e) { return normEvent(e, slug); }); })
-        .catch(function () { return []; });
-    })).then(function (groups) {
+        .then(function (d) { return (d.events || []).map(function (e) { return normEvent(e, slug); }); });
+    }).then(function (groups) {
+      groups = groups.filter(Boolean);
       var all = [];
       groups.forEach(function (g) { all = all.concat(g); });
       all.sort(function (a, b) { return new Date(a.date) - new Date(b.date); });
@@ -203,7 +228,7 @@
     return state.favs.some(function (f) { return f.id === m.home.id || f.id === m.away.id; });
   }
 
-  function matchCard(m) {
+  function matchCard(m, hideLeague) {
     var cls = 'match' + (m.state === 'in' ? ' live' : '') + (isFav(m) ? ' fav' : '');
     function row(s, other) {
       var w = '';
@@ -212,8 +237,8 @@
         '<span class="nm">' + esc(s.name) + '</span>' +
         '<span class="sc">' + (m.state === 'pre' ? '' : esc(s.score)) + '</span></div>';
     }
-    return '<a class="' + cls + '" href="#/m/' + m.slug + '/' + m.id + '">' +
-      '<div class="m-top"><span class="m-league">' + esc(m.league) + '</span>' + statusPill(m) + '</div>' +
+    return '<a class="' + cls + '" href="#/m/' + esc(safeSlug(m.slug)) + '/' + esc(safeId(m.id)) + '">' +
+      '<div class="m-top"><span class="m-league">' + (hideLeague ? '' : esc(m.league)) + '</span>' + statusPill(m) + '</div>' +
       row(m.home, m.away) + row(m.away, m.home) + '</a>';
   }
 
@@ -246,6 +271,10 @@
         '<a class="chip" href="#/follow">اختار بطولات أكتر</a></div>';
     }
     var out = '';
+    if (state.day && state.day.at) {
+      out += '<div class="updated">آخر تحديث ' + kickoffTime(new Date(state.day.at).toISOString()) +
+        (state.stale ? ' · بيانات محفوظة (النت ضعيف)' : '') + '</div>';
+    }
     var favs = matches.filter(isFav);
     if (favs.length) {
       out += '<div class="section"><div class="sec-head"><span class="lg">⭐ فرقك</span>' +
@@ -262,7 +291,8 @@
       var arr = by[slug];
       if (!arr || !arr.length) return;
       out += '<div class="section"><div class="sec-head"><span class="lg">' + esc(LEAGUE_AR[slug] || slug) + '</span>' +
-        '<span class="count">' + arr.length + '</span></div>' + arr.map(matchCard).join('') + '</div>';
+        '<span class="count">' + arr.length + '</span></div>' +
+        arr.map(function (m) { return matchCard(m, true); }).join('') + '</div>';
     });
     out += adSlot();
     return out;
@@ -270,7 +300,8 @@
 
   function suggestNearest() {
     var y = shiftYmd(state.date, -1), t = shiftYmd(state.date, 1);
-    Promise.all([loadDay(y), loadDay(t)]).then(function (r) {
+    var few = state.leagues.slice(0, 6);
+    Promise.all([loadDay(y, few), loadDay(t, few)]).then(function (r) {
       var box = document.getElementById('nearest');
       if (!box) return;
       var html = '';
@@ -289,18 +320,20 @@
     }
     $app.innerHTML = loadingHTML();
     loadDay(state.date).then(function (matches) {
-      state.day = { date: state.date, matches: matches };
+      state.day = { date: state.date, matches: matches, at: Date.now() };
       if (state.route.name !== 'matches') return;
       $app.innerHTML = matchesHTML(matches);
       if (!matches.length) suggestNearest();
       startPolling(matches);
     }).catch(function (e) {
-      $app.innerHTML = emptyHTML('مش قادر أجيب الماتشات', 'اتأكد من النت وجرّب تحديث', '📡') +
-        '<div style="text-align:center"><button class="chip on" onclick="location.reload()">تحديث</button></div>';
+      $app.innerHTML = emptyHTML('مش قادر أجيب الماتشات', 'اتأكد من النت وجرّب تاني', '📡') +
+        '<div style="text-align:center"><button class="chip on" id="retryBtn">جرّب تاني</button></div>';
+      var rb = document.getElementById('retryBtn');
+      if (rb) rb.addEventListener('click', function () { mem.clear(); state.day = null; render(); });
     });
   }
 
-  function scoreKey(m) { return m.home.score + '-' + m.away.score + ':' + m.state; }
+  function scoreKey(m) { return m.home.score + '-' + m.away.score + ':' + m.state + ':' + (m.detail || '') + ':' + (m.clock || ''); }
 
   function checkAlerts(matches) {
     var changed = [];
@@ -349,7 +382,7 @@
         checkAlerts(merged);
         if (state.route.name !== 'matches') return;
         var a = JSON.stringify(old.map(scoreKey)), b = JSON.stringify(merged.map(scoreKey));
-        state.day = { date: state.date, matches: merged };
+        state.day = { date: state.date, matches: merged, at: Date.now() };
         if (a !== b) {
           var y = window.scrollY;
           $app.innerHTML = matchesHTML(merged);
@@ -365,7 +398,7 @@
     ['totalShots', 'التسديدات', ''],
     ['shotsOnTarget', 'تسديدات على المرمى', ''],
     ['wonCorners', 'الركنيات', ''],
-    ['offsides', 'تسلل', ''],
+    ['offsides', 'التسلل', ''],
     ['foulsCommitted', 'الأخطاء', ''],
     ['yellowCards', 'كروت صفراء', ''],
     ['redCards', 'كروت حمراء', ''],
@@ -374,7 +407,7 @@
     ['passPct', 'دقة التمرير', '%'],
     ['totalTackles', 'التدخلات', ''],
     ['interceptions', 'اعتراضات', ''],
-    ['effectiveClearance', 'تشتيت', '']
+    ['effectiveClearance', 'إبعاد الكرة', '']
   ];
 
   function statMap(team) {
@@ -448,8 +481,9 @@
       var h = statNum(m.home.stats, d[0]), a = statNum(m.away.stats, d[0]);
       if (h == null && a == null) return '';
       h = h || 0; a = a || 0;
+      var isPct = (d[0] === 'possessionPct' || d[0] === 'passPct');
       var tot = h + a;
-      var hp = tot > 0 ? (h / tot) * 100 : 50;
+      var hp = isPct ? Math.min(100, Math.max(0, h)) : (tot > 0 ? (h / tot) * 100 : 50);
       var suffix = d[2];
       return '<div class="stat"><div class="lbl"><b>' + fmtNum(h) + suffix + '</b><span>' + esc(d[1]) + '</span><b>' + fmtNum(a) + suffix + '</b></div>' +
         '<div class="bar"><i class="h" style="width:' + hp.toFixed(1) + '%"></i><i class="a" style="width:' + (100 - hp).toFixed(1) + '%"></i></div></div>';
@@ -561,34 +595,78 @@
     return '<div class="card"><h3>أحداث الماتش</h3>' + rows + '</div>';
   }
 
+  function parseFormation(f) {
+    var parts = String(f || '').split(/[^0-9]+/).filter(Boolean).map(Number);
+    if (parts.length >= 2 && parts.reduce(function (a, b) { return a + b; }, 0) === 10) return parts;
+    return null;
+  }
+  function surname(n) {
+    var parts = String(n || '').trim().split(/\s+/);
+    return parts.length > 1 ? parts[parts.length - 1] : (parts[0] || '');
+  }
+  function linesOf(players, formation) {
+    var starters = players.filter(function (p) { return p.starter; });
+    starters.sort(function (a, b) { return (+a.formationPlace || 99) - (+b.formationPlace || 99); });
+    var rows = [starters.slice(0, 1)];
+    var rest = starters.slice(1);
+    var f = parseFormation(formation);
+    if (f) {
+      var i = 0;
+      f.forEach(function (n) { rows.push(rest.slice(i, i + n)); i += n; });
+      if (i < rest.length) rows.push(rest.slice(i));
+    } else {
+      while (rest.length) rows.push(rest.splice(0, 5));
+    }
+    return rows.filter(function (r) { return r.length; });
+  }
+  function playerToken(p, color) {
+    var a = p.athlete || {};
+    return '<div class="pl"><span class="dot" style="background:' + color + '">' + esc(p.jersey || '') + '</span>' +
+      '<span class="pn">' + esc(surname(a.displayName || a.shortName || '')) + '</span></div>';
+  }
+  function rowHTML(row, color) {
+    return '<div class="prow">' + row.map(function (p) { return playerToken(p, color); }).join('') + '</div>';
+  }
+  function subsHTML(r, color) {
+    var subs = (r.roster || []).filter(function (p) { return !p.starter; });
+    if (!subs.length) return '';
+    var t = r.team || {};
+    return '<div class="card"><h3><i class="dot" style="background:' + color + '"></i> ' +
+      esc(teamName(t.id, t.displayName)) + ' — البدلاء</h3><div class="subs">' +
+      subs.map(function (p) {
+        var a = p.athlete || {};
+        return '<span class="sub">' + esc(p.jersey || '') + ' · ' + esc(surname(a.displayName || '')) + '</span>';
+      }).join('') + '</div></div>';
+  }
   function lineupHTML(m) {
-    if (!m.rosters || !m.rosters.length) {
+    if (!m.rosters || m.rosters.length < 2) {
       return '<div class="card"><h3>التشكيل</h3><p class="note">التشكيل بيتعلن قبل الماتش بنحو ساعة.</p></div>';
     }
-    return m.rosters.map(function (r) {
-      var team = r.team || {};
-      var tid = String(team.id || '');
-      var tname = teamName(tid, team.displayName);
-      var players = r.roster || [];
-      var starters = players.filter(function (p) { return p.starter; });
-      var subs = players.filter(function (p) { return !p.starter; });
-      function plist(arr) {
-        return '<div class="plist">' + arr.map(function (p) {
-          var a = p.athlete || {};
-          var pos = (p.position && p.position.abbreviation) || '';
-          var nm = a.displayName || a.fullName || '';
-          var out = p.subbedOut ? ' ↓' : (p.subbedIn ? ' ↑' : '');
-          return '<div class="p"><span class="num">' + esc(p.jersey || '') + '</span>' +
-            (pos ? '<span class="pos">' + esc(pos) + '</span>' : '') +
-            '<span>' + esc(nm + out) + '</span></div>';
-        }).join('') + '</div>';
-      }
-      return '<div class="card"><h3>' + imgTag(tid) + ' ' + esc(tname) + '</h3>' +
-        (r.formation ? '<span class="form-badge">' + esc(r.formation) + '</span>' : '') +
-        '<div class="note" style="margin-bottom:6px">الأساسيين</div>' + plist(starters) +
-        (subs.length ? '<div class="note" style="margin:10px 0 6px">البدلاء</div>' + plist(subs) : '') +
-        '</div>';
-    }).join('');
+    var home = null, away = null;
+    m.rosters.forEach(function (r) {
+      var tid = String((r.team || {}).id || '');
+      if (tid === m.home.id) home = r;
+      else if (tid === m.away.id) away = r;
+    });
+    if (!home) home = m.rosters[0];
+    if (!away) away = m.rosters[1];
+    if (!home || !away) return '<div class="card"><h3>التشكيل</h3><p class="note">مفيش تشكيل متاح.</p></div>';
+    var HC = '#22c55e', AC = '#3b82f6';
+    var top = linesOf(away.roster || [], away.formation).map(function (r) { return rowHTML(r, AC); }).join('');
+    var bottom = linesOf(home.roster || [], home.formation).slice().reverse().map(function (r) { return rowHTML(r, HC); }).join('');
+    return '<div class="card"><h3>التشكيل على الملعب</h3>' +
+      '<div class="legend2"><span><i class="dot" style="background:' + HC + '"></i>' + esc(m.home.name) +
+      (home.formation ? ' · ' + esc(home.formation) : '') + '</span>' +
+      '<span><i class="dot" style="background:' + AC + '"></i>' + esc(m.away.name) +
+      (away.formation ? ' · ' + esc(away.formation) : '') + '</span></div>' +
+      '<div class="pitch">' +
+      '<div class="pline"></div><div class="pbox pbox-top"></div><div class="pbox pbox-bottom"></div><div class="pcircle"></div>' +
+      '<div class="phalf away">' + top + '</div>' +
+      '<div class="phalf home">' + bottom + '</div>' +
+      '</div>' +
+      '<div class="note" style="margin-top:8px">الفرقتين من فوق لتحت: حارس الخصم عند الحد الأعلى، وحارس ' +
+      esc(m.home.name) + ' عند الحد الأسفل.</div></div>' +
+      subsHTML(home, HC) + subsHTML(away, AC);
   }
 
   function commentaryHTML(m) {
@@ -638,19 +716,35 @@
       adSlot();
   }
 
+  var detailTimer = null;
+  function stopDetailPoll() { if (detailTimer) { clearInterval(detailTimer); detailTimer = null; } }
+
+  function loadMatch(slug, id, quiet) {
+    if (!quiet) $app.innerHTML = loadingHTML();
+    return jget(API + '/' + slug + '/summary?event=' + id, 20000).then(function (sum) {
+      var m = buildDetail(slug, id, sum);
+      state.detail = m;
+      state.detailAt = Date.now();
+      if (state.route.name !== 'match') return;
+      $app.innerHTML = detailHTML(m);
+      stopDetailPoll();
+      if (m.state === 'in') {
+        detailTimer = setInterval(function () {
+          if (document.hidden || state.route.name !== 'match') return;
+          loadMatch(slug, id, true).catch(function () {});
+        }, 30000);
+      }
+    });
+  }
+
   function showMatch(slug, id) {
     stopPolling();
-    if (state.detail && state.detail.id === id) {
+    stopDetailPoll();
+    if (state.detail && state.detail.id === id && state.detail.slug === slug && Date.now() - state.detailAt < 15000) {
       $app.innerHTML = detailHTML(state.detail);
       return;
     }
-    $app.innerHTML = loadingHTML();
-    jget(API + '/' + slug + '/summary?event=' + id, 20000).then(function (sum) {
-      var m = buildDetail(slug, id, sum);
-      state.detail = m;
-      if (state.route.name !== 'match') return;
-      $app.innerHTML = detailHTML(m);
-    }).catch(function () {
+    loadMatch(slug, id, false).catch(function () {
       $app.innerHTML = emptyHTML('مش قادر أجيب تفاصيل الماتش', 'جرّب تاني بعد شوية', '📡') +
         '<div style="text-align:center"><a class="chip" href="#/matches">رجوع للماتشات</a></div>';
     });
@@ -664,7 +758,7 @@
   /* ---------- الجداول ---------- */
   function leagueChips(current, attr) {
     return '<div class="chips">' + state.leagues.map(function (slug) {
-      return '<button class="chip' + (slug === current ? ' on' : '') + '" ' + attr + '="' + slug + '">' +
+      return '<button class="chip' + (slug === current ? ' on' : '') + '" ' + attr + '="' + esc(safeSlug(slug)) + '">' +
         esc(LEAGUE_AR[slug] || slug) + '</button>';
     }).join('') + '</div>';
   }
@@ -745,7 +839,7 @@
   /* ---------- الهدافين ---------- */
   function fetchLeaderNames(cat, slug) {
     var items = (cat.leaders || []).slice(0, 10);
-    return Promise.all(items.map(function (it) {
+    return mapLimit(items, 4, function (it) {
       var aRef = it.athlete && it.athlete.$ref ? it.athlete.$ref.replace('http://', 'https://') : null;
       var tRef = it.team && it.team.$ref ? it.team.$ref.replace('http://', 'https://') : null;
       var nameP = aRef ? jget(aRef, 3600000).then(function (a) { return a.displayName || a.fullName || ''; }).catch(function () { return ''; }) : Promise.resolve('');
@@ -753,7 +847,7 @@
       return Promise.all([nameP, teamP]).then(function (r) {
         return { name: r[0], team: r[1], value: it.value, dv: it.displayValue };
       });
-    }));
+    });
   }
 
   function showScorers() {
@@ -810,7 +904,7 @@
     } else {
       html += favs.map(function (f) {
         return '<div class="favteam">' + imgTag(f.id) + '<span class="nm">' + esc(f.name) + '</span>' +
-          '<button class="del" data-favdel="' + esc(f.id) + '">شيل</button></div>';
+          '<button class="del" data-favdel="' + esc(safeId(f.id)) + '">شيل</button></div>';
       }).join('');
     }
     html += '</div>';
@@ -820,7 +914,7 @@
       LEAGUES.map(function (l) {
         var on = state.leagues.indexOf(l.slug) !== -1;
         return '<div class="leagueRow"><span>' + esc(l.ar) + '</span>' +
-          '<button class="sw' + (on ? ' on' : '') + '" data-lg="' + l.slug + '">✓</button></div>';
+          '<button class="sw' + (on ? ' on' : '') + '" data-lg="' + esc(safeSlug(l.slug)) + '" aria-pressed="' + (on ? 'true' : 'false') + '">✓</button></div>';
       }).join('') + '</div>';
 
     html += '<div class="card"><h3>عن التطبيق</h3><p class="note">' +
@@ -889,6 +983,7 @@
 
   function render() {
     state.route = parseHash();
+    if (state.route.name !== 'match') stopDetailPoll();
     setNav();
     renderStrip();
     var r = state.route;
@@ -917,10 +1012,19 @@
     if (el.id === 'shareBtn') { if (state.detail) shareMatch(state.detail); return; }
     if (el.id === 'favMatchBtn') {
       if (!state.detail) return;
-      toggleFavTeam(state.detail.home.id, state.detail.home.name);
-      toggleFavTeam(state.detail.away.id, state.detail.away.name);
+      var hm = state.detail.home, aw = state.detail.away;
+      var hasH = state.favs.some(function (f) { return f.id === hm.id; });
+      var hasA = state.favs.some(function (f) { return f.id === aw.id; });
+      if (hasH && hasA) {
+        state.favs = state.favs.filter(function (f) { return f.id !== hm.id && f.id !== aw.id; });
+        toast('شلت الفريقين من متابعاتي');
+      } else {
+        if (!hasH) state.favs.push({ id: hm.id, name: hm.name });
+        if (!hasA) state.favs.push({ id: aw.id, name: aw.name });
+        toast('اتحفظوا في متابعاتي ⭐');
+      }
+      S.set('favs', state.favs);
       $app.innerHTML = detailHTML(state.detail);
-      toast('اتحفظت في متابعاتي ⭐');
       return;
     }
     if (el.hasAttribute('data-stleague')) {

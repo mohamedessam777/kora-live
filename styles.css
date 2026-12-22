@@ -221,3 +221,49 @@ table.tbl tr.me td{background:rgba(34,197,94,.08)}
 
 footer.about{margin:18px 2px 6px;color:#5b6d88;font-size:11px;line-height:1.7;text-align:center}
 footer.about a{color:#7f93b3;text-decoration:underline}
+
+/* ---------- v2: وضوح أعلى + ملعب التشكيل ---------- */
+:root{ --dim:#a6b6cd; }
+body{ font-size:16px; line-height:1.55; }
+.note{ font-size:12.8px; line-height:1.65; }
+.trow .nm{ font-size:15px; }
+.trow .sc{ font-size:17px; }
+.m-league{ font-size:12px; }
+.stat .lbl{ font-size:13px; }
+.stat .lbl b{ font-size:13.5px; }
+.card h3{ font-size:15px; }
+.updated{ font-size:11.5px; color:var(--dim); text-align:center; margin:0 0 8px; }
+
+.legend2{ display:flex; justify-content:space-between; gap:8px; font-size:12px; color:var(--dim); margin-bottom:9px; }
+.legend2 span{ display:flex; align-items:center; gap:5px; }
+
+.pitch{
+  position:relative; border-radius:14px; overflow:hidden;
+  background:repeating-linear-gradient(180deg,#12321f 0 34px,#0f2b1b 34px 68px);
+  border:1px solid #235138;
+}
+.phalf{ position:relative; z-index:2; display:flex; flex-direction:column; justify-content:space-around; gap:8px; padding:12px 2px; }
+.phalf.away{ padding-bottom:20px; }
+.phalf.home{ padding-top:20px; }
+.prow{ display:flex; justify-content:space-evenly; align-items:flex-start; gap:2px; }
+.pl{ display:flex; flex-direction:column; align-items:center; width:62px; min-width:0; }
+.pl .dot{
+  width:27px; height:27px; border-radius:50%; display:grid; place-items:center;
+  font-size:12px; font-weight:800; color:#06140b; border:2px solid rgba(255,255,255,.9);
+  box-shadow:0 2px 6px rgba(0,0,0,.4); font-variant-numeric:tabular-nums;
+}
+.pl .pn{
+  font-size:10.5px; line-height:1.25; margin-top:3px; color:#f2f7ff; max-width:62px;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:center;
+  text-shadow:0 1px 2px rgba(0,0,0,.85);
+}
+.pcircle{ position:absolute; left:50%; top:50%; width:78px; height:78px; margin:-39px 0 0 -39px;
+  border:1.5px solid rgba(255,255,255,.25); border-radius:50%; z-index:1; }
+.pline{ position:absolute; left:0; right:0; top:50%; height:1.5px; background:rgba(255,255,255,.25); z-index:1; }
+.pbox{ position:absolute; left:50%; transform:translateX(-50%); width:152px; height:48px;
+  border:1.5px solid rgba(255,255,255,.2); z-index:1; }
+.pbox-top{ top:0; border-top:0; border-radius:0 0 6px 6px; }
+.pbox-bottom{ bottom:0; border-bottom:0; border-radius:6px 6px 0 0; }
+
+.subs{ display:flex; flex-wrap:wrap; gap:6px; }
+.sub{ font-size:12px; background:var(--bg2); border:1px solid var(--line); border-radius:8px; padding:4px 9px; color:#d3deee; }
